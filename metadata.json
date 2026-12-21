@@ -1,0 +1,6 @@
+{
+  "name": "Brücke",
+  "description": "Live bidirectional English-German conversation translator powered by Gemini with voice input, text-to-speech, Du/Sie formality toggle, and face-to-face flip mode.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
