@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -17,6 +18,7 @@ import com.example.model.InputMode
 import com.example.model.OfflineModelState
 import com.example.model.RecordingTarget
 import com.example.model.SupportedLanguage
+import com.example.model.ThemeMode
 import com.example.model.TranslationMessage
 import com.example.model.TranslationProgressState
 import com.example.model.TranslatorUiState
@@ -29,13 +31,22 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 private const val TAG = "TranslatorViewModel"
+private const val PREFS_NAME = "brucke_prefs"
+private const val KEY_THEME_MODE = "theme_mode"
+const val MAX_INPUT_CHARS = 1500
 
 class TranslatorViewModel(application: Application) : AndroidViewModel(application) {
 
+    private val prefs = application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val cloudRepository = GeminiTranslatorRepository()
     private val offlineRepository = OfflineTranslatorRepository()
     private val connectivityMonitor = ConnectivityMonitor(application.applicationContext)
-    private val voiceRecorder = VoiceRecorder(application.applicationContext)
+    private val voiceRecorder = VoiceRecorder(
+        context = application.applicationContext,
+        onMaxDurationReached = {
+            handleMaxRecordingDurationReached()
+        }
+    )
     private val speechPlayer = SpeechPlayer(
         context = application.applicationContext,
         onUnavailable = {
@@ -72,7 +83,9 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         }
     )
 
-    private val _uiState = MutableStateFlow(TranslatorUiState())
+    private val _uiState = MutableStateFlow(
+        TranslatorUiState(themeMode = loadSavedThemeMode())
+    )
     val uiState: StateFlow<TranslatorUiState> = _uiState.asStateFlow()
 
     private var lastFailedAction: (() -> Unit)? = null
@@ -179,6 +192,22 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun setThemeMode(mode: ThemeMode) {
+        prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
+        _uiState.update { it.copy(themeMode = mode) }
+    }
+
+    fun toggleLightDark(isCurrentlyDark: Boolean) {
+        val next = if (isCurrentlyDark) ThemeMode.LIGHT else ThemeMode.DARK
+        setThemeMode(next)
+    }
+
+    private fun loadSavedThemeMode(): ThemeMode {
+        val raw = prefs.getString(KEY_THEME_MODE, ThemeMode.SYSTEM.name)
+        return runCatching { ThemeMode.valueOf(raw ?: ThemeMode.SYSTEM.name) }
+            .getOrDefault(ThemeMode.SYSTEM)
+    }
+
     fun openOfflineSheet() {
         _uiState.update { it.copy(showOfflineSheet = true) }
         viewModelScope.launch {
@@ -234,7 +263,17 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun updateTextInput(value: String) {
-        _uiState.update { it.copy(textInput = value) }
+        _uiState.update { it.copy(textInput = value.take(MAX_INPUT_CHARS)) }
+    }
+
+    private fun handleMaxRecordingDurationReached() {
+        val active = _uiState.value.activeRecording ?: return
+        stopAndTranslateRecording(active)
+        _uiState.update {
+            it.copy(
+                infoBannerMessage = getApplication<Application>().getString(R.string.max_recording_reached)
+            )
+        }
     }
 
     fun onMicButtonPressed(target: RecordingTarget) {

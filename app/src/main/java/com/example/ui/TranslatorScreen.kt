@@ -74,6 +74,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun TranslatorScreen(
+    isDarkTheme: Boolean,
     viewModel: TranslatorViewModel = viewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -167,11 +168,13 @@ fun TranslatorScreen(
                         englishAccent = uiState.englishAccent,
                         useOfflineEngine = uiState.useOfflineEngine,
                         offlineModelState = uiState.offlineModelState,
+                        isDarkTheme = isDarkTheme,
                         hasMessages = uiState.messages.isNotEmpty(),
                         onToggleFormality = viewModel::toggleFormality,
                         onToggleFaceToFace = viewModel::toggleFaceToFaceMode,
                         onToggleAutoSpeak = viewModel::toggleAutoSpeak,
                         onToggleAccent = viewModel::toggleEnglishAccent,
+                        onToggleTheme = { viewModel.toggleLightDark(isDarkTheme) },
                         onOpenOfflineSettings = viewModel::openOfflineSheet,
                         onClearClick = viewModel::requestClearConversation
                     )
@@ -330,6 +333,8 @@ fun TranslatorScreen(
             isOnline = uiState.isOnline,
             isOfflineModeForced = uiState.isOfflineModeForced,
             modelState = uiState.offlineModelState,
+            themeMode = uiState.themeMode,
+            onSelectThemeMode = viewModel::setThemeMode,
             onToggleOfflineModeForced = viewModel::setOfflineModeForced,
             onDownloadClick = viewModel::downloadOfflineModels,
             onRemoveClick = viewModel::deleteOfflineModels,

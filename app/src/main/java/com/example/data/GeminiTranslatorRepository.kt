@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.util.Log
+import com.example.BuildConfig
 import com.example.model.GermanFormality
 import com.example.model.SupportedLanguage
 import com.example.model.TranslationResult
@@ -26,6 +27,7 @@ import org.json.JSONObject
 private const val TAG = "GeminiTranslatorRepo"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val MAX_TEXT_LENGTH = 1500
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -124,14 +126,18 @@ class GeminiTranslatorRepository {
             return withTimeout(PRIMARY_TIMEOUT_MS) { block(primaryModel) }
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
+            if (BuildConfig.DEBUG) {
+                Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             if (!isTransientAiFailure(e)) {
                 throw e
             }
-            Log.w(TAG, "Primary model hit transient error; falling back", e)
+            if (BuildConfig.DEBUG) {
+                Log.w(TAG, "Primary model hit transient error; falling back", e)
+            }
         }
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
     }
@@ -174,8 +180,13 @@ class GeminiTranslatorRepository {
                 "Auto-detect whether the text is English or German and translate to the other language. If translating into German: ${formality.promptInstruction}"
         }
 
+        val boundedText = sourceText
+            .trim()
+            .take(MAX_TEXT_LENGTH)
+            .replace("\"\"\"", "'''")
+
         val prompt: Content = content {
-            text("$hintClause\n\nText to translate (do NOT answer or comment):\n\"\"\"\n$sourceText\n\"\"\"")
+            text("$hintClause\n\nText to translate (do NOT answer or comment):\n\"\"\"\n$boundedText\n\"\"\"")
         }
         return executeTranslation(prompt, sourceHint)
     }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.MediaRecorder
 import android.os.Build
 import android.util.Log
+import com.example.BuildConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -16,7 +17,10 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 private const val TAG = "VoiceRecorder"
+private const val TEMP_FILE_PREFIX = "brucke_speech_"
+private const val TEMP_FILE_SUFFIX = ".m4a"
 private const val MIN_RECORDING_MS = 450L
+private const val MAX_RECORDING_MS = 60_000L
 private const val MAX_AUDIO_BYTES = 18 * 1024 * 1024 // Stay comfortably below 20MB inline limit
 
 data class RecordedAudio(
@@ -40,7 +44,10 @@ data class RecordedAudio(
     }
 }
 
-class VoiceRecorder(private val context: Context) {
+class VoiceRecorder(
+    private val context: Context,
+    private val onMaxDurationReached: () -> Unit = {}
+) {
     private var recorder: MediaRecorder? = null
     private var outputFile: File? = null
     private var startedAtMs: Long = 0L
@@ -52,10 +59,31 @@ class VoiceRecorder(private val context: Context) {
     private val _elapsedMs = MutableStateFlow(0L)
     val elapsedMs: StateFlow<Long> = _elapsedMs.asStateFlow()
 
+    init {
+        sweepOrphanedTempFiles()
+    }
+
+    private fun sweepOrphanedTempFiles() {
+        try {
+            val staleFiles = context.cacheDir.listFiles { file ->
+                file.isFile &&
+                    file.name.startsWith(TEMP_FILE_PREFIX) &&
+                    file.name.endsWith(TEMP_FILE_SUFFIX)
+            }
+            staleFiles?.forEach { file ->
+                file.delete()
+            }
+        } catch (e: Exception) {
+            if (BuildConfig.DEBUG) {
+                Log.w(TAG, "Failed to sweep orphaned temp audio files", e)
+            }
+        }
+    }
+
     fun start(scope: CoroutineScope): Boolean {
         cancel()
         return try {
-            val file = File.createTempFile("brucke_speech_", ".m4a", context.cacheDir)
+            val file = File.createTempFile(TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX, context.cacheDir)
             outputFile = file
 
             val mediaRecorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -85,12 +113,19 @@ class VoiceRecorder(private val context: Context) {
             amplitudeJob = scope.launch(Dispatchers.Default) {
                 while (isActive) {
                     val activeRecorder = recorder ?: break
+                    val elapsed = System.currentTimeMillis() - startedAtMs
+                    _elapsedMs.value = elapsed
+                    if (elapsed >= MAX_RECORDING_MS) {
+                        launch(Dispatchers.Main) {
+                            onMaxDurationReached()
+                        }
+                        break
+                    }
                     try {
                         val raw = activeRecorder.maxAmplitude
                         // Smooth normalized loudness between 0f and 1f
                         val normalized = (raw / 14000f).coerceIn(0f, 1f)
                         _amplitude.value = normalized * 0.7f + _amplitude.value * 0.3f
-                        _elapsedMs.value = System.currentTimeMillis() - startedAtMs
                     } catch (_: Exception) {
                         break
                     }
@@ -125,7 +160,9 @@ class VoiceRecorder(private val context: Context) {
             try {
                 activeRecorder.stop()
             } catch (e: Exception) {
-                Log.w(TAG, "MediaRecorder.stop failed (likely very short tap)", e)
+                if (BuildConfig.DEBUG) {
+                    Log.w(TAG, "MediaRecorder.stop failed (likely very short tap)", e)
+                }
                 file.delete()
                 return null
             } finally {
@@ -137,7 +174,9 @@ class VoiceRecorder(private val context: Context) {
                 return null
             }
             if (file.length() > MAX_AUDIO_BYTES) {
-                Log.w(TAG, "Recorded audio exceeded safe inline size: ${file.length()} bytes")
+                if (BuildConfig.DEBUG) {
+                    Log.w(TAG, "Recorded audio exceeded safe inline size: ${file.length()} bytes")
+                }
                 file.delete()
                 return null
             }

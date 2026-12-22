@@ -82,4 +82,11 @@
     <string name="offline_speech_note">Offline voice input uses your device\'s built-in Speech Recognizer. Make sure English and German offline speech packs are installed in Android system settings.</string>
     <string name="offline_speech_unavailable">Offline speech recognition is unavailable for this language. You can still type phrases offline.</string>
     <string name="offline_auto_detect_hint">Auto-detect works best for text and clear EN/DE phrases. Use Split mode for short 1–2 word utterances offline.</string>
+    <string name="theme_toggle_light_cd">Switch to light mode</string>
+    <string name="theme_toggle_dark_cd">Switch to dark mode</string>
+    <string name="appearance_title">Appearance</string>
+    <string name="theme_system">System</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="max_recording_reached">Reached the 60-second recording limit — translating now.</string>
 </resources>

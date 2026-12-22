@@ -52,6 +52,12 @@ enum class RecordingTarget {
     GERMAN
 }
 
+enum class ThemeMode {
+    SYSTEM,
+    LIGHT,
+    DARK
+}
+
 data class TranslationResult(
     val detectedLanguage: SupportedLanguage,
     val targetLanguage: SupportedLanguage,
@@ -106,6 +112,7 @@ data class TranslatorUiState(
     val isOnline: Boolean = true,
     val isOfflineModeForced: Boolean = false,
     val offlineModelState: OfflineModelState = OfflineModelState.Checking,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val infoBannerMessage: String? = null
 ) {
     val useOfflineEngine: Boolean

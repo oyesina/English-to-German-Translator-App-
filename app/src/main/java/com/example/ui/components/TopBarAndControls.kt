@@ -39,8 +39,10 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Stop
@@ -84,11 +86,13 @@ fun BruckeTopBar(
     englishAccent: EnglishAccent,
     useOfflineEngine: Boolean,
     offlineModelState: OfflineModelState,
+    isDarkTheme: Boolean,
     hasMessages: Boolean,
     onToggleFormality: () -> Unit,
     onToggleFaceToFace: () -> Unit,
     onToggleAutoSpeak: () -> Unit,
     onToggleAccent: () -> Unit,
+    onToggleTheme: () -> Unit,
     onOpenOfflineSettings: () -> Unit,
     onClearClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -253,6 +257,26 @@ fun BruckeTopBar(
                             color = colors.englishAccent,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onToggleTheme,
+                        modifier = Modifier.testTag("theme_toggle_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isDarkTheme) {
+                                Icons.Filled.LightMode
+                            } else {
+                                Icons.Filled.DarkMode
+                            },
+                            contentDescription = if (isDarkTheme) {
+                                stringResource(R.string.theme_toggle_light_cd)
+                            } else {
+                                stringResource(R.string.theme_toggle_dark_cd)
+                            },
+                            tint = if (isDarkTheme) colors.germanAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp)
                         )
                     }
 
@@ -820,6 +844,21 @@ private fun TextComposerBar(
                     text = stringResource(placeholderRes),
                     style = MaterialTheme.typography.bodyMedium
                 )
+            },
+            supportingText = if (textInput.length >= 1100) {
+                {
+                    Text(
+                        text = "${textInput.length} / ${com.example.ui.MAX_INPUT_CHARS}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (textInput.length >= com.example.ui.MAX_INPUT_CHARS) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            BruckeTheme.colors.mutedInk
+                        }
+                    )
+                }
+            } else {
+                null
             },
             shape = RoundedCornerShape(18.dp),
             singleLine = false,
