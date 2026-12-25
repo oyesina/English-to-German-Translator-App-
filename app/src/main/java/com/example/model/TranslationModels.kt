@@ -97,6 +97,7 @@ data class TranslatorUiState(
     val isFaceToFaceMode: Boolean = false,
     val autoSpeak: Boolean = true,
     val englishAccent: EnglishAccent = EnglishAccent.US,
+    val startingRecording: RecordingTarget? = null,
     val activeRecording: RecordingTarget? = null,
     val recordingAmplitude: Float = 0f,
     val recordingElapsedMs: Long = 0L,

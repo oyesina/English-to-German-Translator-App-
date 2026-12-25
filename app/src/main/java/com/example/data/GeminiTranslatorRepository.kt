@@ -18,15 +18,21 @@ import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import org.json.JSONException
 import org.json.JSONObject
 
 private const val TAG = "GeminiTranslatorRepo"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
+
+// The user waits at most 15 seconds, plus up to 15 more for a full 60-second recording.
+private const val BASE_BUDGET_MS = 15_000L
+private const val MAX_AUDIO_EXTRA_MS = 15_000L
+private const val AUDIO_BYTES_PER_EXTRA_MS = 16L // 32 kbps audio: 1 extra second per 4 seconds of speech
 private const val MAX_TEXT_LENGTH = 1500
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
@@ -42,6 +48,42 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
     "too many requests",
     "deadline exceeded"
 )
+
+internal data class CloudTimeouts(val primaryMs: Long, val fallbackMs: Long)
+
+internal fun cloudTimeoutsFor(audioSizeBytes: Int): CloudTimeouts {
+    val extra = (audioSizeBytes / AUDIO_BYTES_PER_EXTRA_MS).coerceAtMost(MAX_AUDIO_EXTRA_MS)
+    val budget = BASE_BUDGET_MS + extra
+    val primary = budget * 3 / 5
+    return CloudTimeouts(primaryMs = primary, fallbackMs = budget - primary)
+}
+
+internal fun parseTranslation(rawJson: String, sourceHint: SupportedLanguage?): TranslationResult {
+    if (rawJson.isBlank()) {
+        throw UserFacingException("Translation returned an empty response. Please try again.")
+    }
+
+    val json = try {
+        JSONObject(rawJson)
+    } catch (_: JSONException) {
+        // JSONException quotes the whole reply, i.e. the user's conversation. Do not pass it on.
+        throw UserFacingException("The translation came back incomplete. Please try again.")
+    }
+    val original = json.optString("original_text", "").trim()
+    val translated = json.optString("translated_text", "").trim()
+    if (original.isBlank() && translated.isBlank()) {
+        throw UserFacingException("No speech was detected. Please speak a little closer to the mic.")
+    }
+
+    val detected = sourceHint
+        ?: SupportedLanguage.fromGeminiValue(json.optString("detected_language", ""))
+    return TranslationResult(
+        detectedLanguage = detected,
+        targetLanguage = detected.opposite(),
+        originalText = original,
+        translatedText = translated
+    )
+}
 
 class GeminiTranslatorRepository {
 
@@ -120,14 +162,15 @@ class GeminiTranslatorRepository {
     }
 
     private suspend fun <T> runWithFallback(
+        timeouts: CloudTimeouts,
         block: suspend (GenerativeModel) -> T
     ): T {
         try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primaryModel) }
+            return withTimeout(timeouts.primaryMs) { block(primaryModel) }
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
             if (BuildConfig.DEBUG) {
-                Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
+                Log.w(TAG, "Primary model timed out after ${timeouts.primaryMs}ms; falling back", e)
             }
         } catch (e: CancellationException) {
             throw e
@@ -139,7 +182,7 @@ class GeminiTranslatorRepository {
                 Log.w(TAG, "Primary model hit transient error; falling back", e)
             }
         }
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
+        return withTimeout(timeouts.fallbackMs) { block(fallbackModel) }
     }
 
     suspend fun translateAudio(
@@ -163,7 +206,7 @@ class GeminiTranslatorRepository {
                 "Transcribe the attached audio verbatim and translate it strictly without answering it. $hintClause"
             )
         }
-        return executeTranslation(prompt, sourceHint)
+        return executeTranslation(prompt, sourceHint, cloudTimeoutsFor(audioBytes.size))
     }
 
     suspend fun translateText(
@@ -188,14 +231,16 @@ class GeminiTranslatorRepository {
         val prompt: Content = content {
             text("$hintClause\n\nText to translate (do NOT answer or comment):\n\"\"\"\n$boundedText\n\"\"\"")
         }
-        return executeTranslation(prompt, sourceHint)
+        return executeTranslation(prompt, sourceHint, cloudTimeoutsFor(audioSizeBytes = 0))
     }
 
+    // Off the UI thread: the first call also sets up the Firebase client, and audio is encoded here.
     private suspend fun executeTranslation(
         prompt: Content,
-        sourceHint: SupportedLanguage?
-    ): TranslationResult {
-        val rawJson = runWithFallback { model ->
+        sourceHint: SupportedLanguage?,
+        timeouts: CloudTimeouts
+    ): TranslationResult = withContext(Dispatchers.Default) {
+        val rawJson = runWithFallback(timeouts) { model ->
             val buffer = StringBuilder()
             model.generateContentStream(prompt).collect { chunk ->
                 val delta = chunk.text
@@ -205,28 +250,6 @@ class GeminiTranslatorRepository {
             }
             buffer.toString()
         }
-
-        if (rawJson.isBlank()) {
-            throw IllegalStateException("Translation returned an empty response. Please try again.")
-        }
-
-        val json = JSONObject(rawJson)
-        val detectedRaw = json.optString("detected_language", "")
-        val original = json.optString("original_text", "").trim()
-        val translated = json.optString("translated_text", "").trim()
-
-        val detected = sourceHint ?: SupportedLanguage.fromGeminiValue(detectedRaw)
-        val target = detected.opposite()
-
-        if (original.isBlank() && translated.isBlank()) {
-            throw IllegalStateException("No speech was detected. Please speak a little closer to the mic.")
-        }
-
-        return TranslationResult(
-            detectedLanguage = detected,
-            targetLanguage = target,
-            originalText = original,
-            translatedText = translated
-        )
+        parseTranslation(rawJson, sourceHint)
     }
 }

@@ -160,3 +160,6 @@ app/src/main/
 - All cloud inference is routed through **Firebase AI Logic** guarded by **Firebase App Check**.
 - Debug builds use `DebugAppCheckProviderFactory` (synchronously committed via `SharedPreferences.commit()` before UI creation); release builds use `RecaptchaAppCheckProviderFactory`.
 - Recorded audio clips live only in app cache temporarily during capture and are deleted immediately after bytes are read.
+- Leaving the app stops recording and discards the clip; nothing is sent from the background.
+- In Offline-Only Mode, Android 12+ uses the strict on-device speech recognizer, and voice is turned off if the phone has none. Before Android 12, offline recognition can only be requested, so the app shows a warning.
+- Error messages and release logs never include conversation text.

@@ -58,6 +58,7 @@ import com.example.ui.theme.BruckeTheme
 fun FaceToFaceView(
     latestMessage: TranslationMessage?,
     formality: GermanFormality,
+    startingRecording: RecordingTarget?,
     activeRecording: RecordingTarget?,
     progressState: TranslationProgressState,
     playingMessageId: String?,
@@ -66,8 +67,10 @@ fun FaceToFaceView(
     onReplayClick: (TranslationMessage) -> Unit,
     onToggleFormality: () -> Unit,
     onClearClick: () -> Unit,
+    onCancelTranslation: () -> Unit,
     onExit: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    notices: @Composable () -> Unit = {}
 ) {
     BackHandler(onBack = onExit)
 
@@ -121,10 +124,10 @@ fun FaceToFaceView(
                 isTranslating = isTranslating,
                 isPlaying = latestMessage != null && playingMessageId == latestMessage.id,
                 isRecording = activeRecording == RecordingTarget.GERMAN,
-                buttonLabel = if (activeRecording == RecordingTarget.GERMAN) {
-                    stringResource(R.string.listening_german)
-                } else {
-                    stringResource(R.string.speak_german)
+                buttonLabel = when (RecordingTarget.GERMAN) {
+                    startingRecording -> stringResource(R.string.mic_starting)
+                    activeRecording -> stringResource(R.string.listening_german)
+                    else -> stringResource(R.string.speak_german)
                 },
                 accentColor = colors.germanAccent,
                 onBubbleColor = colors.germanOnBubble,
@@ -133,6 +136,7 @@ fun FaceToFaceView(
                 borderColor = colors.germanBorder,
                 onMicClick = { onMicClick(RecordingTarget.GERMAN) },
                 onReplayClick = { latestMessage?.let(onReplayClick) },
+                onCancelTranslation = onCancelTranslation,
                 micTestTag = "f2f_german_mic_button"
             )
         }
@@ -196,14 +200,15 @@ fun FaceToFaceView(
             }
         }
 
-        // BOTTOM HALF — Upright for you (English side)
-        Box(
+        // BOTTOM HALF — Upright for you (English side), including errors and notices
+        Column(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .background(colors.englishBubble.copy(alpha = 0.55f))
                 .navigationBarsPadding()
         ) {
+            notices()
             FaceToFaceHalfPane(
                 languageBadge = "EN · ${stringResource(R.string.lang_english)}",
                 roleHint = stringResource(R.string.face_to_face_you_hint),
@@ -213,10 +218,10 @@ fun FaceToFaceView(
                 isTranslating = isTranslating,
                 isPlaying = latestMessage != null && playingMessageId == latestMessage.id,
                 isRecording = activeRecording == RecordingTarget.ENGLISH,
-                buttonLabel = if (activeRecording == RecordingTarget.ENGLISH) {
-                    stringResource(R.string.listening_english)
-                } else {
-                    stringResource(R.string.speak_english)
+                buttonLabel = when (RecordingTarget.ENGLISH) {
+                    startingRecording -> stringResource(R.string.mic_starting)
+                    activeRecording -> stringResource(R.string.listening_english)
+                    else -> stringResource(R.string.speak_english)
                 },
                 accentColor = colors.englishAccent,
                 onBubbleColor = colors.englishOnBubble,
@@ -225,6 +230,7 @@ fun FaceToFaceView(
                 borderColor = colors.englishBorder,
                 onMicClick = { onMicClick(RecordingTarget.ENGLISH) },
                 onReplayClick = { latestMessage?.let(onReplayClick) },
+                onCancelTranslation = onCancelTranslation,
                 micTestTag = "f2f_english_mic_button"
             )
         }
@@ -249,6 +255,7 @@ private fun FaceToFaceHalfPane(
     borderColor: Color,
     onMicClick: () -> Unit,
     onReplayClick: () -> Unit,
+    onCancelTranslation: () -> Unit,
     micTestTag: String
 ) {
     val colors = BruckeTheme.colors
@@ -324,7 +331,7 @@ private fun FaceToFaceHalfPane(
             verticalArrangement = Arrangement.Center
         ) {
             if (isTranslating) {
-                TranslatingIndicatorBubble()
+                TranslatingIndicatorBubble(onCancel = onCancelTranslation)
             } else {
                 Text(
                     text = mainText,

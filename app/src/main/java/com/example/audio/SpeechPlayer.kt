@@ -10,15 +10,27 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
+import java.util.concurrent.Executors
 
 private const val TAG = "SpeechPlayer"
 
+/**
+ * Speaks translations aloud. Calls into the speech engine can block, so they run in order on a
+ * background thread. [onUnavailable] may be called from that thread.
+ */
 class SpeechPlayer(
     context: Context,
     private val onUnavailable: (SupportedLanguage) -> Unit = {}
 ) {
+    @Volatile
     private var tts: TextToSpeech? = null
+
+    @Volatile
     private var isReady = false
+
+    private val engineThread = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "speech-player")
+    }
 
     private val _playingMessageId = MutableStateFlow<String?>(null)
     val playingMessageId: StateFlow<String?> = _playingMessageId.asStateFlow()
@@ -33,6 +45,12 @@ class SpeechPlayer(
                     }
 
                     override fun onDone(utteranceId: String?) {
+                        if (_playingMessageId.value == utteranceId) {
+                            _playingMessageId.value = null
+                        }
+                    }
+
+                    override fun onStop(utteranceId: String?, interrupted: Boolean) {
                         if (_playingMessageId.value == utteranceId) {
                             _playingMessageId.value = null
                         }
@@ -77,6 +95,16 @@ class SpeechPlayer(
             return
         }
 
+        engineThread.execute { speakOnEngineThread(engine, messageId, text, language, englishAccent) }
+    }
+
+    private fun speakOnEngineThread(
+        engine: TextToSpeech,
+        messageId: String,
+        text: String,
+        language: SupportedLanguage,
+        englishAccent: EnglishAccent
+    ) {
         val targetLocale = when (language) {
             SupportedLanguage.ENGLISH -> if (englishAccent == EnglishAccent.UK) Locale.UK else Locale.US
             SupportedLanguage.GERMAN -> Locale.GERMANY
@@ -103,14 +131,21 @@ class SpeechPlayer(
     }
 
     fun stop() {
-        tts?.stop()
         _playingMessageId.value = null
+        engineThread.execute {
+            tts?.stop()
+            // A speak() queued just before this may have marked itself as playing.
+            _playingMessageId.value = null
+        }
     }
 
     fun release() {
-        stop()
-        tts?.shutdown()
-        tts = null
         isReady = false
+        stop()
+        engineThread.execute {
+            tts?.shutdown()
+            tts = null
+        }
+        engineThread.shutdown() // Work already queued still runs.
     }
 }

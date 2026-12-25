@@ -35,6 +35,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -244,7 +245,7 @@ fun TranslationMessageBubble(
 }
 
 @Composable
-fun TranslatingIndicatorBubble(modifier: Modifier = Modifier) {
+fun TranslatingIndicatorBubble(onCancel: () -> Unit, modifier: Modifier = Modifier) {
     val transition = rememberInfiniteTransition(label = "translating_dots")
     val alpha1 by transition.animateFloat(
         initialValue = 0.25f,
@@ -284,7 +285,7 @@ fun TranslatingIndicatorBubble(modifier: Modifier = Modifier) {
             tonalElevation = 2.dp
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                modifier = Modifier.padding(start = 16.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -312,6 +313,12 @@ fun TranslatingIndicatorBubble(modifier: Modifier = Modifier) {
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                TextButton(
+                    onClick = onCancel,
+                    modifier = Modifier.testTag("cancel_translation_button")
+                ) {
+                    Text(stringResource(R.string.cancel))
+                }
             }
         }
     }

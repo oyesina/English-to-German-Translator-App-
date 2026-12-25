@@ -132,6 +132,26 @@ fun TranslatorScreen(
         }
     }
 
+    // Shown in both the normal and the face-to-face layout
+    val notices: @Composable () -> Unit = {
+        AnimatedVisibility(visible = uiState.progressState is TranslationProgressState.Error) {
+            val errorMsg = (uiState.progressState as? TranslationProgressState.Error)?.message
+                .orEmpty()
+            ErrorBanner(
+                message = errorMsg,
+                onRetry = viewModel::retryLastTranslation,
+                onDismiss = viewModel::dismissError
+            )
+        }
+
+        AnimatedVisibility(visible = !uiState.infoBannerMessage.isNullOrBlank()) {
+            InfoBanner(
+                message = uiState.infoBannerMessage.orEmpty(),
+                onDismiss = viewModel::dismissInfoBanner
+            )
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -146,6 +166,7 @@ fun TranslatorScreen(
                 FaceToFaceView(
                     latestMessage = uiState.messages.lastOrNull(),
                     formality = uiState.formality,
+                    startingRecording = uiState.startingRecording,
                     activeRecording = uiState.activeRecording,
                     progressState = uiState.progressState,
                     playingMessageId = uiState.playingMessageId,
@@ -154,7 +175,9 @@ fun TranslatorScreen(
                     onReplayClick = viewModel::replayMessage,
                     onToggleFormality = viewModel::toggleFormality,
                     onClearClick = viewModel::requestClearConversation,
-                    onExit = viewModel::exitFaceToFaceMode
+                    onCancelTranslation = viewModel::cancelTranslation,
+                    onExit = viewModel::exitFaceToFaceMode,
+                    notices = notices
                 )
             } else {
                 Column(
@@ -191,22 +214,7 @@ fun TranslatorScreen(
                                 .widthIn(max = 680.dp)
                                 .align(Alignment.TopCenter)
                         ) {
-                            AnimatedVisibility(visible = uiState.progressState is TranslationProgressState.Error) {
-                                val errorMsg = (uiState.progressState as? TranslationProgressState.Error)?.message
-                                    .orEmpty()
-                                ErrorBanner(
-                                    message = errorMsg,
-                                    onRetry = viewModel::retryLastTranslation,
-                                    onDismiss = viewModel::dismissError
-                                )
-                            }
-
-                            AnimatedVisibility(visible = !uiState.infoBannerMessage.isNullOrBlank()) {
-                                InfoBanner(
-                                    message = uiState.infoBannerMessage.orEmpty(),
-                                    onDismiss = viewModel::dismissInfoBanner
-                                )
-                            }
+                            notices()
 
                             if (uiState.messages.isEmpty() &&
                                 uiState.progressState !is TranslationProgressState.Translating
@@ -245,7 +253,7 @@ fun TranslatorScreen(
 
                                     if (uiState.progressState is TranslationProgressState.Translating) {
                                         item(key = "translating_indicator") {
-                                            TranslatingIndicatorBubble()
+                                            TranslatingIndicatorBubble(onCancel = viewModel::cancelTranslation)
                                         }
                                     }
                                 }
@@ -255,6 +263,7 @@ fun TranslatorScreen(
 
                     TranslatorBottomDock(
                         inputMode = uiState.inputMode,
+                        startingRecording = uiState.startingRecording,
                         activeRecording = uiState.activeRecording,
                         amplitude = uiState.recordingAmplitude,
                         elapsedMs = uiState.recordingElapsedMs,

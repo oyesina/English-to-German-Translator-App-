@@ -41,8 +41,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -50,6 +52,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.audio.OnDeviceSpeechSupport
+import com.example.audio.onDeviceSpeechSupport
 import com.example.model.OfflineModelState
 import com.example.model.ThemeMode
 import com.example.ui.theme.BruckeTheme
@@ -69,6 +73,8 @@ fun OfflineSettingsSheet(
 ) {
     val colors = BruckeTheme.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val context = LocalContext.current
+    val speechSupport = remember(context) { onDeviceSpeechSupport(context) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -176,6 +182,20 @@ fun OfflineSettingsSheet(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            val speechWarning = when (speechSupport) {
+                                OnDeviceSpeechSupport.GUARANTEED -> null
+                                OnDeviceSpeechSupport.UNAVAILABLE ->
+                                    R.string.offline_only_speech_unavailable
+                                OnDeviceSpeechSupport.NOT_ENFORCEABLE ->
+                                    R.string.offline_only_speech_not_enforceable
+                            }
+                            if (speechWarning != null) {
+                                Text(
+                                    text = stringResource(speechWarning),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
                         }
                     }
                     Spacer(modifier = Modifier.width(8.dp))

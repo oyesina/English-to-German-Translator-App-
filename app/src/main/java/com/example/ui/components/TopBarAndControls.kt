@@ -388,6 +388,7 @@ fun FormalityPillToggle(
 @Composable
 fun TranslatorBottomDock(
     inputMode: InputMode,
+    startingRecording: RecordingTarget?,
     activeRecording: RecordingTarget?,
     amplitude: Float,
     elapsedMs: Long,
@@ -544,6 +545,7 @@ fun TranslatorBottomDock(
                     InputMode.AUTO_DETECT -> {
                         val isRecording = activeRecording == RecordingTarget.AUTO
                         AutoDetectMicButton(
+                            isStarting = startingRecording != null,
                             isRecording = isRecording,
                             isTranslating = isTranslating,
                             amplitude = amplitude,
@@ -557,10 +559,10 @@ fun TranslatorBottomDock(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             SplitMicButton(
-                                label = if (activeRecording == RecordingTarget.ENGLISH) {
-                                    stringResource(R.string.listening_english)
-                                } else {
-                                    stringResource(R.string.speak_english)
+                                label = when (RecordingTarget.ENGLISH) {
+                                    startingRecording -> stringResource(R.string.mic_starting)
+                                    activeRecording -> stringResource(R.string.listening_english)
+                                    else -> stringResource(R.string.speak_english)
                                 },
                                 codeBadge = "EN",
                                 isRecording = activeRecording == RecordingTarget.ENGLISH,
@@ -575,10 +577,10 @@ fun TranslatorBottomDock(
                             )
 
                             SplitMicButton(
-                                label = if (activeRecording == RecordingTarget.GERMAN) {
-                                    stringResource(R.string.listening_german)
-                                } else {
-                                    stringResource(R.string.speak_german)
+                                label = when (RecordingTarget.GERMAN) {
+                                    startingRecording -> stringResource(R.string.mic_starting)
+                                    activeRecording -> stringResource(R.string.listening_german)
+                                    else -> stringResource(R.string.speak_german)
                                 },
                                 codeBadge = "DE",
                                 isRecording = activeRecording == RecordingTarget.GERMAN,
@@ -651,6 +653,7 @@ private fun ModeSegmentedControl(
 
 @Composable
 private fun AutoDetectMicButton(
+    isStarting: Boolean,
     isRecording: Boolean,
     isTranslating: Boolean,
     amplitude: Float,
@@ -666,7 +669,7 @@ private fun AutoDetectMicButton(
     val buttonColor by animateColorAsState(
         targetValue = when {
             isRecording -> colors.recordingActive
-            isTranslating -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+            isStarting || isTranslating -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
             else -> MaterialTheme.colorScheme.primary
         },
         label = "auto_mic_color"
@@ -725,6 +728,7 @@ private fun AutoDetectMicButton(
 
         Text(
             text = when {
+                isStarting -> stringResource(R.string.mic_starting)
                 isRecording -> stringResource(R.string.listening_auto)
                 isTranslating -> stringResource(R.string.translating_label)
                 else -> stringResource(R.string.speak_auto)
@@ -864,7 +868,7 @@ private fun TextComposerBar(
             singleLine = false,
             maxLines = 3,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-            keyboardActions = KeyboardActions(onSend = { if (textInput.isNotBlank()) onSend() }),
+            keyboardActions = KeyboardActions(onSend = { if (textInput.isNotBlank() && !isTranslating) onSend() }),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = MaterialTheme.colorScheme.primary,
                 unfocusedBorderColor = BruckeTheme.colors.divider,

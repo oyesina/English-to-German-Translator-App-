@@ -14,6 +14,7 @@ import com.google.mlkit.nl.translate.TranslateRemoteModel
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -113,6 +114,8 @@ class OfflineTranslatorRepository {
                 _modelState.value = OfflineModelState.Ready
             }
             ready
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "Could not verify downloaded models", e)
             false
@@ -125,11 +128,11 @@ class OfflineTranslatorRepository {
     ): TranslationResult {
         val cleaned = sourceText.trim()
         if (cleaned.isEmpty()) {
-            throw IllegalArgumentException("Nothing to translate.")
+            throw UserFacingException("Nothing to translate.")
         }
 
         if (!isReady()) {
-            throw IllegalStateException(
+            throw UserFacingException(
                 "Offline English ⇄ German pack is not downloaded yet. Connect once and download it from Offline settings."
             )
         }
@@ -144,7 +147,7 @@ class OfflineTranslatorRepository {
 
         val translated = translator.translate(cleaned).awaitResult().trim()
         if (translated.isBlank()) {
-            throw IllegalStateException("On-device translator returned an empty result.")
+            throw UserFacingException("On-device translator returned an empty result.")
         }
 
         return TranslationResult(
@@ -163,6 +166,8 @@ class OfflineTranslatorRepository {
                 code.equals("en", ignoreCase = true) -> SupportedLanguage.ENGLISH
                 else -> heuristicEnglishOrGerman(text)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "On-device language ID fell back to heuristic", e)
             heuristicEnglishOrGerman(text)
@@ -204,7 +209,8 @@ class OfflineTranslatorRepository {
             if (cont.isActive) cont.resumeWithException(exception)
         }
         addOnCanceledListener {
-            if (cont.isActive) cont.cancel()
+            // Report this as a failure: cancelling here would leave the screen stuck on "Translating…".
+            if (cont.isActive) cont.resumeWithException(IllegalStateException("ML Kit task was cancelled"))
         }
     }
 }

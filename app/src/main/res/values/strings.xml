@@ -11,6 +11,7 @@
     <string name="speak_auto">Tap to Speak</string>
     <string name="speak_english">Speak English</string>
     <string name="speak_german">Deutsch sprechen</string>
+    <string name="mic_starting">Starting…</string>
     <string name="listening_auto">Listening… Tap to translate</string>
     <string name="listening_english">Listening (EN)… Tap to send</string>
     <string name="listening_german">Hört zu (DE)… Tippen</string>
@@ -38,6 +39,10 @@
     <string name="mic_permission_title">Microphone access needed</string>
     <string name="mic_permission_denied">Microphone permission was denied. You can still type phrases using the keyboard button or grant permission in settings.</string>
     <string name="recording_too_short">Recording was too short. Hold or tap again and speak clearly.</string>
+    <string name="recording_stopped_app_hidden">Recording stopped because you left the app. Nothing was sent.</string>
+    <string name="translation_timed_out">The translation is taking too long. Check your connection and try again, or use the offline pack.</string>
+    <string name="translation_failed">Translation failed. Please try again.</string>
+    <string name="retry_needs_cloud">This recording needs the cloud to translate. Turn off Offline-Only Mode to retry, or speak again.</string>
     <string name="recording_error">Could not start audio recording on this device.</string>
     <string name="tts_unavailable">Text-to-speech voice for this language is not available on this device.</string>
     <string name="welcome_title">Speak naturally, side by side</string>
@@ -68,6 +73,8 @@
     <string name="offline_sheet_subtitle">Run English ⇄ German translation directly on your device without an internet connection.</string>
     <string name="offline_only_toggle_title">Offline-Only Mode</string>
     <string name="offline_only_toggle_desc">Force on-device ML Kit translation and offline speech recognition even when connected.</string>
+    <string name="offline_only_speech_unavailable">This phone can\'t recognize speech on-device, so voice is off in this mode. You can still type.</string>
+    <string name="offline_only_speech_not_enforceable">Before Android 12, voice input may still use your phone\'s online speech service. Type instead to be sure.</string>
     <string name="offline_network_online">Internet connected</string>
     <string name="offline_network_disconnected">No internet — using offline engine</string>
     <string name="offline_pack_title">English ⇄ German Pack</string>

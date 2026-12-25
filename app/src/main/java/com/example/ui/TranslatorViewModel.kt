@@ -2,16 +2,20 @@ package com.example.ui
 
 import android.app.Application
 import android.content.Context
-import android.util.Log
+import android.os.SystemClock
+import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.example.audio.OfflineSpeechRecognizer
 import com.example.audio.SpeechPlayer
+import com.example.audio.RecordedAudio
 import com.example.audio.VoiceRecorder
 import com.example.data.ConnectivityMonitor
 import com.example.data.GeminiTranslatorRepository
 import com.example.data.OfflineTranslatorRepository
+import com.example.data.UserFacingException
+import com.example.data.logFailure
 import com.example.model.EnglishAccent
 import com.example.model.GermanFormality
 import com.example.model.InputMode
@@ -21,19 +25,28 @@ import com.example.model.SupportedLanguage
 import com.example.model.ThemeMode
 import com.example.model.TranslationMessage
 import com.example.model.TranslationProgressState
+import com.example.model.TranslationResult
 import com.example.model.TranslatorUiState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 private const val TAG = "TranslatorViewModel"
 private const val PREFS_NAME = "brucke_prefs"
 private const val KEY_THEME_MODE = "theme_mode"
 const val MAX_INPUT_CHARS = 1500
+
+// A second tap this soon after recording starts is an impatient double tap, not "stop".
+private const val MIN_STOP_TAP_MS = 700L
+private const val OFFLINE_TIMEOUT_MS = 15_000L
+private const val OFFLINE_READY_CHECK_MS = 3_000L
 
 class TranslatorViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -52,7 +65,7 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         onUnavailable = {
             _uiState.update { state ->
                 state.copy(
-                    infoBannerMessage = getApplication<Application>().getString(R.string.tts_unavailable)
+                    infoBannerMessage = string(R.string.tts_unavailable)
                 )
             }
         }
@@ -68,7 +81,7 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
                 text = spokenText,
                 sourceHint = hint,
                 formality = _uiState.value.formality,
-                forceOffline = true
+                alwaysOffline = true
             )
         },
         onError = { message ->
@@ -90,6 +103,10 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
 
     private var lastFailedAction: (() -> Unit)? = null
     private var recordingUsesOfflineRecognizer = false
+    private var recordingStartedAtMs = 0L
+    private var startJob: Job? = null
+    private var translationJob: Job? = null
+    private var pendingTypedText: String? = null
 
     init {
         viewModelScope.launch {
@@ -225,7 +242,7 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         if (forced && _uiState.value.offlineModelState !is OfflineModelState.Ready) {
             _uiState.update {
                 it.copy(
-                    infoBannerMessage = getApplication<Application>().getString(R.string.offline_pack_needed_error)
+                    infoBannerMessage = string(R.string.offline_pack_needed_error)
                 )
             }
         }
@@ -271,20 +288,30 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         stopAndTranslateRecording(active)
         _uiState.update {
             it.copy(
-                infoBannerMessage = getApplication<Application>().getString(R.string.max_recording_reached)
+                infoBannerMessage = string(R.string.max_recording_reached)
             )
         }
     }
 
     fun onMicButtonPressed(target: RecordingTarget) {
-        val currentTarget = _uiState.value.activeRecording
-        if (currentTarget == target) {
-            stopAndTranslateRecording(target)
-        } else if (currentTarget != null) {
-            cancelRecording()
-            startRecording(target)
-        } else {
-            startRecording(target)
+        val state = _uiState.value
+        if (state.startingRecording != null ||
+            state.progressState is TranslationProgressState.Translating
+        ) {
+            return
+        }
+        when (state.activeRecording) {
+            null -> startRecording(target)
+            target -> {
+                val recordedForMs = SystemClock.elapsedRealtime() - recordingStartedAtMs
+                if (recordedForMs >= MIN_STOP_TAP_MS) {
+                    stopAndTranslateRecording(target)
+                }
+            }
+            else -> {
+                cancelRecording()
+                startRecording(target)
+            }
         }
     }
 
@@ -292,53 +319,58 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         speechPlayer.stop()
         clearTransientMessages()
 
-        val useOffline = _uiState.value.useOfflineEngine
-        if (useOffline) {
-            if (_uiState.value.offlineModelState !is OfflineModelState.Ready) {
-                _uiState.update {
-                    it.copy(
-                        showOfflineSheet = true,
-                        infoBannerMessage = getApplication<Application>().getString(
-                            R.string.offline_pack_needed_error
-                        )
-                    )
-                }
-                return
+        if (_uiState.value.useOfflineEngine) {
+            startOfflineRecording(target)
+            return
+        }
+
+        recordingUsesOfflineRecognizer = false
+        // Show "Starting…" straight away; opening the microphone can take a moment.
+        _uiState.update {
+            it.copy(startingRecording = target, isComposerVisible = false, liveTranscript = "")
+        }
+        startJob = viewModelScope.launch {
+            val started = voiceRecorder.start()
+            recordingStartedAtMs = SystemClock.elapsedRealtime()
+            _uiState.update {
+                it.copy(
+                    startingRecording = null,
+                    activeRecording = if (started) target else null,
+                    progressState = if (started) {
+                        TranslationProgressState.Idle
+                    } else {
+                        TranslationProgressState.Error(string(R.string.recording_error))
+                    }
+                )
             }
-            recordingUsesOfflineRecognizer = true
-            val started = offlineSpeechRecognizer.start(target.toLanguageHint())
-            if (started) {
-                _uiState.update {
-                    it.copy(
-                        activeRecording = target,
-                        isComposerVisible = false,
-                        liveTranscript = "",
-                        recordingElapsedMs = 0L,
-                        progressState = TranslationProgressState.Idle
-                    )
-                }
+        }
+    }
+
+    private fun startOfflineRecording(target: RecordingTarget) {
+        if (_uiState.value.offlineModelState !is OfflineModelState.Ready) {
+            _uiState.update {
+                it.copy(
+                    showOfflineSheet = true,
+                    infoBannerMessage = string(R.string.offline_pack_needed_error)
+                )
             }
-        } else {
-            recordingUsesOfflineRecognizer = false
-            val started = voiceRecorder.start(viewModelScope)
-            if (started) {
-                _uiState.update {
-                    it.copy(
-                        activeRecording = target,
-                        isComposerVisible = false,
-                        liveTranscript = "",
-                        progressState = TranslationProgressState.Idle
-                    )
-                }
-            } else {
-                _uiState.update {
-                    it.copy(
-                        activeRecording = null,
-                        progressState = TranslationProgressState.Error(
-                            getApplication<Application>().getString(R.string.recording_error)
-                        )
-                    )
-                }
+            return
+        }
+        recordingUsesOfflineRecognizer = true
+        val started = offlineSpeechRecognizer.start(
+            languageHint = target.toLanguageHint(),
+            requireOnDevice = _uiState.value.isOfflineModeForced
+        )
+        if (started) {
+            recordingStartedAtMs = SystemClock.elapsedRealtime()
+            _uiState.update {
+                it.copy(
+                    activeRecording = target,
+                    isComposerVisible = false,
+                    liveTranscript = "",
+                    recordingElapsedMs = 0L,
+                    progressState = TranslationProgressState.Idle
+                )
             }
         }
     }
@@ -350,33 +382,41 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
             return
         }
 
-        val recorded = voiceRecorder.stop()
-        _uiState.update { it.copy(activeRecording = null) }
-
-        if (recorded == null) {
-            _uiState.update {
-                it.copy(
-                    infoBannerMessage = getApplication<Application>().getString(R.string.recording_too_short)
-                )
-            }
-            return
-        }
-
         val sourceHint = target.toLanguageHint()
         val formality = _uiState.value.formality
-        val action: () -> Unit = {
-            performAudioTranslation(recorded.bytes, recorded.mimeType, sourceHint, formality)
+        _uiState.update { it.copy(activeRecording = null) }
+        launchTranslation {
+            val recorded = voiceRecorder.stop()
+            if (recorded == null) {
+                _uiState.update {
+                    it.copy(
+                        progressState = TranslationProgressState.Idle,
+                        infoBannerMessage = string(R.string.recording_too_short)
+                    )
+                }
+            } else {
+                lastFailedAction = { retryAudioTranslation(recorded, sourceHint, formality) }
+                translateRecording(recorded, sourceHint, formality)
+            }
         }
-        lastFailedAction = action
-        action()
+    }
+
+    /** Called when the user leaves the app: never keep listening, or send anything, from the background. */
+    fun onAppHidden() {
+        val state = _uiState.value
+        if (state.activeRecording == null && state.startingRecording == null) return
+        cancelRecording()
+        _uiState.update { it.copy(infoBannerMessage = string(R.string.recording_stopped_app_hidden)) }
     }
 
     fun cancelRecording() {
+        startJob?.cancel()
         voiceRecorder.cancel()
         offlineSpeechRecognizer.stopAndCancel()
         recordingUsesOfflineRecognizer = false
         _uiState.update {
             it.copy(
+                startingRecording = null,
                 activeRecording = null,
                 liveTranscript = "",
                 recordingAmplitude = 0f,
@@ -385,195 +425,164 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    private fun performAudioTranslation(
-        bytes: ByteArray,
-        mimeType: String,
-        sourceHint: SupportedLanguage?,
-        formality: GermanFormality
-    ) {
-        viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    progressState = TranslationProgressState.Translating,
-                    infoBannerMessage = null
-                )
-            }
+    /** Runs one translation at a time and always leaves the "Translating…" state when it ends. */
+    private fun launchTranslation(work: suspend () -> Unit) {
+        translationJob?.cancel()
+        pendingTypedText = null
+        _uiState.update {
+            it.copy(
+                progressState = TranslationProgressState.Translating,
+                infoBannerMessage = null
+            )
+        }
+        translationJob = viewModelScope.launch {
             try {
-                val result = cloudRepository.translateAudio(
-                    audioBytes = bytes,
-                    mimeType = mimeType,
-                    sourceHint = sourceHint,
-                    formality = formality
-                )
-                lastFailedAction = null
-                val message = TranslationMessage(
-                    detectedLanguage = result.detectedLanguage,
-                    targetLanguage = result.targetLanguage,
-                    originalText = result.originalText,
-                    translatedText = result.translatedText,
-                    formalityUsed = formality,
-                    translatedOffline = false
-                )
-                appendMessageAndSpeak(message)
+                work()
             } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "Audio translation timed out", e)
-                _uiState.update {
-                    it.copy(
-                        progressState = TranslationProgressState.Error(
-                            "Cloud translation timed out. Check connection or switch to Offline mode."
-                        )
-                    )
-                }
+                logFailure(TAG, "Translation timed out", e)
+                showError(string(R.string.translation_timed_out))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Audio translation failed", e)
-                _uiState.update {
-                    it.copy(
-                        progressState = TranslationProgressState.Error(
-                            e.localizedMessage ?: "Could not translate audio. Please try again."
-                        )
-                    )
-                }
+                logFailure(TAG, "Translation failed", e)
+                // Only show messages we wrote; library errors can quote the conversation.
+                showError((e as? UserFacingException)?.message ?: string(R.string.translation_failed))
             }
         }
     }
 
+    fun cancelTranslation() {
+        if (_uiState.value.progressState !is TranslationProgressState.Translating) return
+        translationJob?.cancel()
+        voiceRecorder.cancel() // In case the clip was still being finalized.
+        val typedText = pendingTypedText
+        pendingTypedText = null
+        _uiState.update {
+            it.copy(
+                progressState = TranslationProgressState.Idle,
+                textInput = if (it.textInput.isBlank() && typedText != null) typedText else it.textInput
+            )
+        }
+    }
+
+    private fun showError(message: String) {
+        _uiState.update { it.copy(progressState = TranslationProgressState.Error(message)) }
+    }
+
+    private fun retryAudioTranslation(
+        recorded: RecordedAudio,
+        sourceHint: SupportedLanguage?,
+        formality: GermanFormality
+    ) {
+        if (_uiState.value.isOfflineModeForced) {
+            // Recordings can only be translated in the cloud, which the user has since turned off.
+            showError(string(R.string.retry_needs_cloud))
+            return
+        }
+        launchTranslation { translateRecording(recorded, sourceHint, formality) }
+    }
+
+    private suspend fun translateRecording(
+        recorded: RecordedAudio,
+        sourceHint: SupportedLanguage?,
+        formality: GermanFormality
+    ) {
+        val result = cloudRepository.translateAudio(
+            audioBytes = recorded.bytes,
+            mimeType = recorded.mimeType,
+            sourceHint = sourceHint,
+            formality = formality
+        )
+        showResult(result, formality, translatedOffline = false)
+    }
+
     fun sendTypedText() {
-        val trimmed = _uiState.value.textInput.trim()
-        if (trimmed.isEmpty()) return
-        val hint = _uiState.value.composerLanguageHint
-        val formality = _uiState.value.formality
+        val state = _uiState.value
+        val trimmed = state.textInput.trim()
+        if (trimmed.isEmpty() || state.progressState is TranslationProgressState.Translating) return
 
         _uiState.update { it.copy(textInput = "") }
-        submitTextTranslation(trimmed, hint, formality, forceOffline = _uiState.value.useOfflineEngine)
+        submitTextTranslation(trimmed, state.composerLanguageHint, state.formality)
+        pendingTypedText = trimmed
     }
 
     fun translateSamplePhrase(phrase: String, sourceHint: SupportedLanguage) {
-        val formality = _uiState.value.formality
-        submitTextTranslation(phrase, sourceHint, formality, forceOffline = _uiState.value.useOfflineEngine)
+        submitTextTranslation(phrase, sourceHint, _uiState.value.formality)
     }
 
     private fun submitTextTranslation(
         text: String,
         sourceHint: SupportedLanguage?,
         formality: GermanFormality,
-        forceOffline: Boolean
+        alwaysOffline: Boolean = false
     ) {
+        // The engine is chosen on every attempt, so Retry respects Offline-Only Mode.
         val action: () -> Unit = {
-            if (forceOffline) {
-                performOfflineTextTranslation(text, sourceHint, formality)
-            } else {
-                performCloudTextTranslation(text, sourceHint, formality)
+            val offline = alwaysOffline || _uiState.value.useOfflineEngine
+            speechPlayer.stop()
+            launchTranslation {
+                if (offline) {
+                    translateTextOffline(text, sourceHint, formality)
+                } else {
+                    translateTextInCloud(text, sourceHint, formality)
+                }
             }
         }
         lastFailedAction = action
         action()
     }
 
-    private fun performOfflineTextTranslation(
+    private suspend fun translateTextOffline(
         text: String,
         sourceHint: SupportedLanguage?,
         formality: GermanFormality
     ) {
-        speechPlayer.stop()
-        viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    progressState = TranslationProgressState.Translating,
-                    infoBannerMessage = null
-                )
-            }
-            try {
-                val result = offlineRepository.translateOffline(
-                    sourceText = text,
-                    sourceHint = sourceHint
-                )
-                lastFailedAction = null
-                val message = TranslationMessage(
-                    detectedLanguage = result.detectedLanguage,
-                    targetLanguage = result.targetLanguage,
-                    originalText = result.originalText,
-                    translatedText = result.translatedText,
-                    formalityUsed = formality,
-                    translatedOffline = true
-                )
-                appendMessageAndSpeak(message)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Offline text translation failed", e)
-                _uiState.update {
-                    it.copy(
-                        progressState = TranslationProgressState.Error(
-                            e.localizedMessage
-                                ?: getApplication<Application>().getString(R.string.offline_pack_needed_error)
-                        )
-                    )
-                }
-            }
+        val result = withTimeout(OFFLINE_TIMEOUT_MS) {
+            offlineRepository.translateOffline(sourceText = text, sourceHint = sourceHint)
         }
+        showResult(result, formality, translatedOffline = true)
     }
 
-    private fun performCloudTextTranslation(
+    private suspend fun translateTextInCloud(
         text: String,
         sourceHint: SupportedLanguage?,
         formality: GermanFormality
     ) {
-        speechPlayer.stop()
-        viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    progressState = TranslationProgressState.Translating,
-                    infoBannerMessage = null
-                )
-            }
-            try {
-                val result = cloudRepository.translateText(
-                    sourceText = text,
-                    sourceHint = sourceHint,
-                    formality = formality
-                )
-                lastFailedAction = null
-                val message = TranslationMessage(
-                    detectedLanguage = result.detectedLanguage,
-                    targetLanguage = result.targetLanguage,
-                    originalText = result.originalText,
-                    translatedText = result.translatedText,
-                    formalityUsed = formality,
-                    translatedOffline = false
-                )
-                appendMessageAndSpeak(message)
-            } catch (e: TimeoutCancellationException) {
-                Log.w(TAG, "Cloud text translation timed out; attempting offline fallback", e)
-                if (offlineRepository.isReady()) {
-                    performOfflineTextTranslation(text, sourceHint, formality)
-                } else {
-                    _uiState.update {
-                        it.copy(
-                            progressState = TranslationProgressState.Error(
-                                "Translation timed out. Download the offline pack for uninterrupted translation."
-                            )
-                        )
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Cloud text translation failed", e)
-                if (!_uiState.value.isOnline && offlineRepository.isReady()) {
-                    performOfflineTextTranslation(text, sourceHint, formality)
-                } else {
-                    _uiState.update {
-                        it.copy(
-                            progressState = TranslationProgressState.Error(
-                                e.localizedMessage ?: "Translation failed. Please try again."
-                            )
-                        )
-                    }
-                }
-            }
+        val result = try {
+            cloudRepository.translateText(
+                sourceText = text,
+                sourceHint = sourceHint,
+                formality = formality
+            )
+        } catch (e: Exception) {
+            val timedOut = e is TimeoutCancellationException
+            if (e is CancellationException && !timedOut) throw e
+            val canUseOffline = (timedOut || !_uiState.value.isOnline) &&
+                withTimeoutOrNull(OFFLINE_READY_CHECK_MS) { offlineRepository.isReady() } == true
+            if (!canUseOffline) throw e
+            logFailure(TAG, "Cloud translation failed; using the offline pack", e)
+            translateTextOffline(text, sourceHint, formality)
+            return
         }
+        showResult(result, formality, translatedOffline = false)
+    }
+
+    private fun showResult(
+        result: TranslationResult,
+        formality: GermanFormality,
+        translatedOffline: Boolean
+    ) {
+        lastFailedAction = null
+        appendMessageAndSpeak(
+            TranslationMessage(
+                detectedLanguage = result.detectedLanguage,
+                targetLanguage = result.targetLanguage,
+                originalText = result.originalText,
+                translatedText = result.translatedText,
+                formalityUsed = formality,
+                translatedOffline = translatedOffline
+            )
+        )
     }
 
     private fun appendMessageAndSpeak(message: TranslationMessage) {
@@ -639,6 +648,7 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
     fun confirmClearConversation() {
         speechPlayer.stop()
         cancelRecording()
+        translationJob?.cancel()
         lastFailedAction = null
         _uiState.update {
             it.copy(
@@ -663,6 +673,8 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    private fun string(@StringRes id: Int): String = getApplication<Application>().getString(id)
+
     private fun RecordingTarget.toLanguageHint(): SupportedLanguage? = when (this) {
         RecordingTarget.AUTO -> null
         RecordingTarget.ENGLISH -> SupportedLanguage.ENGLISH
@@ -671,7 +683,7 @@ class TranslatorViewModel(application: Application) : AndroidViewModel(applicati
 
     override fun onCleared() {
         super.onCleared()
-        voiceRecorder.cancel()
+        voiceRecorder.release()
         offlineSpeechRecognizer.stopAndCancel()
         speechPlayer.release()
         offlineRepository.close()

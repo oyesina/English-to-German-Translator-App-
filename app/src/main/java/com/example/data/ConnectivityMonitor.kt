@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,7 +24,7 @@ class ConnectivityMonitor(context: Context) {
         }
 
         override fun onLost(network: Network) {
-            _isOnline.value = checkCurrentlyOnline()
+            _isOnline.value = false // No other network took over.
         }
 
         override fun onCapabilitiesChanged(
@@ -38,10 +37,9 @@ class ConnectivityMonitor(context: Context) {
 
     init {
         try {
-            val request = NetworkRequest.Builder()
-                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                .build()
-            cm?.registerNetworkCallback(request, callback)
+            // Only follow the network the phone is actually using. Listening to all of them reported
+            // "offline" whenever Wi-Fi was still connecting, even with working mobile data.
+            cm?.registerDefaultNetworkCallback(callback)
         } catch (e: Exception) {
             Log.w(TAG, "Could not register network callback", e)
         }

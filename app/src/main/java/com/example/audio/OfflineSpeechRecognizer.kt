@@ -2,6 +2,7 @@ package com.example.audio
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -14,6 +15,24 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
 
 private const val TAG = "OfflineSpeechRecognizer"
+
+/** How well this phone can keep speech recognition on the device. */
+enum class OnDeviceSpeechSupport {
+    /** Android guarantees recognition stays on the device. */
+    GUARANTEED,
+
+    /** Android 12+ phone without an on-device recognizer. */
+    UNAVAILABLE,
+
+    /** Before Android 12 offline recognition can only be requested, not enforced. */
+    NOT_ENFORCEABLE
+}
+
+fun onDeviceSpeechSupport(context: Context): OnDeviceSpeechSupport = when {
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.S -> OnDeviceSpeechSupport.NOT_ENFORCEABLE
+    SpeechRecognizer.isOnDeviceRecognitionAvailable(context) -> OnDeviceSpeechSupport.GUARANTEED
+    else -> OnDeviceSpeechSupport.UNAVAILABLE
+}
 
 class OfflineSpeechRecognizer(
     private val context: Context,
@@ -31,16 +50,32 @@ class OfflineSpeechRecognizer(
 
     fun isAvailable(): Boolean = SpeechRecognizer.isRecognitionAvailable(context)
 
-    fun start(languageHint: SupportedLanguage?): Boolean {
+    /**
+     * @param requireOnDevice the user chose Offline-Only Mode, so never fall back to a recognizer that
+     * may send audio online when this Android version lets us rule that out.
+     */
+    fun start(languageHint: SupportedLanguage?, requireOnDevice: Boolean): Boolean {
         stopAndCancel()
-        if (!isAvailable()) {
+        val support = onDeviceSpeechSupport(context)
+        if (requireOnDevice && support == OnDeviceSpeechSupport.UNAVAILABLE) {
+            onError("This phone can't recognize speech on-device, so voice is off in Offline-Only Mode. You can still type.")
+            return false
+        }
+        if (support != OnDeviceSpeechSupport.GUARANTEED && !isAvailable()) {
             onError("Speech recognition service is unavailable on this device. You can still type offline.")
             return false
         }
 
         return try {
             activeLanguageHint = languageHint
-            val recognizer = SpeechRecognizer.createSpeechRecognizer(context.applicationContext)
+            val recognizer = if (
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                support == OnDeviceSpeechSupport.GUARANTEED
+            ) {
+                SpeechRecognizer.createOnDeviceSpeechRecognizer(context.applicationContext)
+            } else {
+                SpeechRecognizer.createSpeechRecognizer(context.applicationContext)
+            }
             speechRecognizer = recognizer
 
             recognizer.setRecognitionListener(object : RecognitionListener {
